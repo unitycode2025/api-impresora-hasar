@@ -2,7 +2,7 @@
 //  printer.js — Impresión via spooler de Windows (child_process)
 // ============================================================
 
-const { execSync } = require('child_process');
+const { execSync, execFile } = require('child_process');
 const fs           = require('fs');
 const os           = require('os');
 const path         = require('path');
@@ -64,10 +64,64 @@ function enviarAlSpooler(buffer) {
 }
 
 // ── Verificar impresora ───────────────────────────────────────
+// Estados de Win32_Printer que indican que no se puede imprimir.
+// PrinterStatus: 7 = Offline. DetectedErrorState: 4 sin papel, 6 sin tóner/tinta,
+// 7 tapa abierta, 8 atascada, 9 fuera de línea, 10 requiere servicio.
+const ERRORES_WINDOWS = {
+  4: 'Sin papel',
+  6: 'Sin tinta o cinta',
+  7: 'Tapa abierta',
+  8: 'Papel atascado',
+  9: 'Fuera de línea',
+  10: 'Requiere servicio técnico',
+};
+
+// Consulta a Windows el estado real de la impresora del spooler.
+// El nombre se pasa por variable de entorno para no armar el comando con texto externo.
+const PS_ESTADO = [
+  '$p = Get-CimInstance Win32_Printer | Where-Object { $_.Name -eq $env:MV_PRINTER } | Select-Object -First 1',
+  'if (-not $p) { "NOTFOUND" } else { "$($p.WorkOffline)|$($p.PrinterStatus)|$($p.DetectedErrorState)" }',
+].join('; ');
+
+let cacheEstado = null; // { valor, hasta }
+
+function consultarWindows(nombre) {
+  return new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', PS_ESTADO],
+      { env: { ...process.env, MV_PRINTER: nombre }, timeout: 8000, windowsHide: true },
+      (err, stdout) => {
+        if (err) return resolve({ conectada: false, verificada: false, error: 'No se pudo consultar el estado a Windows' });
+        const out = String(stdout).trim();
+        if (out === 'NOTFOUND') {
+          return resolve({ conectada: false, verificada: true, error: `Windows no tiene una impresora llamada "${nombre}"` });
+        }
+        const [offline, status, errorState] = out.split('|');
+        const codigoError = Number(errorState);
+        if (offline === 'True' || Number(status) === 7) {
+          return resolve({ conectada: false, verificada: true, error: 'Desconectada o apagada' });
+        }
+        if (ERRORES_WINDOWS[codigoError]) {
+          return resolve({ conectada: false, verificada: true, error: ERRORES_WINDOWS[codigoError] });
+        }
+        resolve({ conectada: true, verificada: true });
+      },
+    );
+  });
+}
+
+// Devuelve { conectada, verificada, error? }.
+// verificada = false cuando el sistema no permite saber el estado real (puerto directo o no Windows).
 async function verificarImpresora() {
-  // No usamos isPrinterConnected() — no funciona bien en Windows
-  // La verificación real la hace enviarAlSpooler() al ejecutar
-  return { conectada: true };
+  const interfaz = config.PRINTER_INTERFACE;
+  if (process.platform !== 'win32' || !interfaz.startsWith('printer:')) {
+    return { conectada: true, verificada: false };
+  }
+  if (cacheEstado && cacheEstado.hasta > Date.now()) return cacheEstado.valor;
+  const valor = await consultarWindows(interfaz.replace(/^printer:/, ''));
+  cacheEstado = { valor, hasta: Date.now() + 5000 };
+  return valor;
 }
 
 // ── Helpers ───────────────────────────────────────────────────
