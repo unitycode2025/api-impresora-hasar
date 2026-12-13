@@ -98,6 +98,10 @@ app.get('/health', async (_req, res) => {
 //    "metodoPago":  "Efectivo",      // opcional
 //    "notaExtra":   "Sin cebolla",   // opcional
 //    "qrData":      "https://...",   // opcional — imprime QR
+//    "logo": {                       // opcional — logo arriba del ticket
+//      "ancho": 320, "alto": 120,    // en puntos; ancho múltiplo de 8 (máx. 576 × 400)
+//      "datos": "base64…"            // 1 bit por punto, 1 = negro
+//    },
 //    "mensajePie":  "¡Gracias!"      // opcional
 //  }
 // ─────────────────────────────────────────────────────────────
