@@ -28,6 +28,34 @@ const CMD = {
 
 const W = config.PAPER_WIDTH_CHARS;
 
+// ── Logo (imagen de puntos, GS v 0) ───────────────────────────
+// La app manda el logo ya convertido a blanco y negro: 1 bit por punto,
+// filas de izquierda a derecha, bit más alto = punto de la izquierda, 1 = negro.
+const LOGO_MAX_ANCHO = 576; // 80 mm a 203 ppp
+const LOGO_MAX_ALTO  = 400;
+const LOGO_FRANJA    = 64;  // filas por comando: algunas ticketeras no aceptan imágenes muy altas de una vez
+
+/** Devuelve los bytes ESC/POS del logo, o null si el logo falta o no es válido (el ticket sale igual). */
+function logoEscPos(logo) {
+  if (!logo || typeof logo !== 'object') return null;
+  const ancho = Number(logo.ancho);
+  const alto  = Number(logo.alto);
+  if (!Number.isInteger(ancho) || !Number.isInteger(alto) || ancho <= 0 || alto <= 0) return null;
+  if (ancho % 8 !== 0 || ancho > LOGO_MAX_ANCHO || alto > LOGO_MAX_ALTO) return null;
+  if (typeof logo.datos !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(logo.datos)) return null;
+  const bits = Buffer.from(logo.datos, 'base64');
+  const bytesFila = ancho / 8;
+  if (bits.length !== bytesFila * alto) return null;
+
+  const partes = [];
+  for (let y = 0; y < alto; y += LOGO_FRANJA) {
+    const filas = Math.min(LOGO_FRANJA, alto - y);
+    partes.push(Buffer.from([GS, 0x76, 0x30, 0x00, bytesFila & 0xff, bytesFila >> 8, filas & 0xff, filas >> 8]));
+    partes.push(bits.subarray(y * bytesFila, (y + filas) * bytesFila));
+  }
+  return Buffer.concat(partes);
+}
+
 // ── Enviar buffer al spooler de Windows ───────────────────────
 function enviarAlSpooler(buffer) {
   const tmpFile        = path.join(os.tmpdir(), `ticket_${Date.now()}.bin`);
@@ -157,6 +185,16 @@ async function imprimirTicket(data) {
   p.push(CMD.INIT);
   p.push(CMD.LF);
 
+  // Logo del negocio (opcional)
+  const logo = logoEscPos(data.logo);
+  if (logo) {
+    p.push(CMD.ALIGN_CENTER);
+    p.push(logo);
+    p.push(CMD.LF);
+  } else if (data.logo) {
+    console.warn('[ticket] Logo inválido: se imprime sin logo');
+  }
+
   // Subtítulo — Bienvenidos
   p.push(CMD.ALIGN_CENTER);
   p.push(CMD.BOLD_ON);
@@ -224,6 +262,7 @@ function generarQREscPos(texto) {
 
 module.exports = {
   imprimirTicket,
+  logoEscPos,
   imprimirTextoLibre,
   verificarImpresora,
 };35157577
