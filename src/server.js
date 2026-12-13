@@ -66,12 +66,13 @@ app.use((req, _res, next) => {
 //  Útil para que Lovable verifique si la API está corriendo.
 // ─────────────────────────────────────────────────────────────
 app.get('/health', async (_req, res) => {
-  const { conectada, error } = await verificarImpresora();
+  const { conectada, verificada, error } = await verificarImpresora();
 
   res.json({
     servidor:   'ok',
     impresora:  conectada ? 'ok' : 'offline',
     interface:  config.PRINTER_INTERFACE,
+    verificada: Boolean(verificada),
     error:      conectada ? null : (error || 'sin respuesta'),
     timestamp:  new Date().toISOString(),
   });
